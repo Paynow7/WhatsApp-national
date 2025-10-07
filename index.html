@@ -1,175 +1,219 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>多钱包USDT授权工具</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tronweb3/tronwallet-adapters/index.js"></script>
+    <title>双币授权工具 - TronLink修复版</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; }
+        button { padding: 10px 20px; margin: 5px; cursor: pointer; }
+        input { padding: 8px; margin: 5px; width: 100px; }
+        #status { padding: 10px; margin: 10px 0; border-radius: 5px; }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+        .loading { background: #d1ecf1; color: #0c5460; }
+        .info { background: #cce5ff; color: #004085; }
+    </style>
 </head>
 <body>
     <div id="app">
-        <h1>USDT 授权工具</h1>
+        <h1>USDT & TRX 授权工具</h1>
         
-        <!-- 钱包连接选项 -->
-        <div id="walletSection">
-            <h3>选择钱包连接</h3>
-            <button onclick="connectTronLink()">TronLink</button>
-            <button onclick="connectWalletConnect()">WalletConnect</button>
-            <button onclick="connectBitKeep()">BitKeep</button>
-            <button onclick="connectTokenPocket()">TokenPocket</button>
+        <div id="walletStatus">
+            <p>检测 TronLink 状态...</p>
         </div>
         
-        <!-- 授权界面 -->
+        <button onclick="connectWallet()" id="connectBtn" style="display:none;">连接 TronLink 钱包</button>
+        <button onclick="refreshPage()">刷新页面</button>
+        
         <div id="authSection" style="display:none;">
-            <h3>当前连接: <span id="walletName"></span></h3>
-            <p>地址: <span id="userAddress"></span></p>
+            <h3>已连接: <span id="walletInfo"></span></h3>
             
-            <h4>授权 USDT</h4>
-            <input type="number" id="usdtAmount" placeholder="授权数量" value="20">
-            <button onclick="authorizeUSDT()">授权 USDT</button>
+            <div>
+                <h4>授权 USDT</h4>
+                <input type="number" id="usdtAmount" value="20">
+                <button onclick="authorizeUSDT()">授权 USDT</button>
+            </div>
             
-            <h4>存款 TRX</h4>
-            <input type="number" id="trxAmount" placeholder="TRX数量" value="10">
-            <button onclick="depositTRX()">存款 TRX</button>
+            <div>
+                <h4>存款 TRX</h4>
+                <input type="number" id="trxAmount" value="10">
+                <button onclick="depositTRX()">存款 TRX</button>
+            </div>
             
-            <button onclick="disconnectWallet()" style="margin-top:20px;">断开连接</button>
-            
-            <div id="status" style="margin-top:20px;"></div>
+            <div id="status" class="info"></div>
         </div>
     </div>
 
     <script>
-        let adapter;
+        // === 配置区域 ===
+        const CONTRACT_ADDRESS = "你的合约地址";
+        const CONTRACT_ABI = [ /* 你的合约ABI */ ];
+        // === 配置结束 ===
+        
         let userAddress;
+        let contract;
         
-        // 初始化钱包适配器
-        async function initWalletAdapter() {
-            // 检测可用钱包
-            if (window.tronLink && window.tronLink.tronWeb) {
-                adapter = new TronLinkAdapter();
-            } else if (window.bitkeep && window.bitkeep.tronLink) {
-                adapter = new BitKeepAdapter();
+        // 检测 TronLink 的多种方法
+        function detectTronLink() {
+            console.log('开始检测 TronLink...');
+            
+            // 方法1: 直接检查 window.tronLink
+            if (window.tronLink) {
+                console.log('✅ 通过 window.tronLink 检测到');
+                return true;
+            }
+            
+            // 方法2: 检查 tronWeb
+            if (window.tronWeb) {
+                console.log('✅ 通过 window.tronWeb 检测到');
+                return true;
+            }
+            
+            // 方法3: 检查注入的对象
+            if (window.__tronLink) {
+                console.log('✅ 通过 window.__tronLink 检测到');
+                return true;
+            }
+            
+            console.log('❌ 未检测到 TronLink');
+            return false;
+        }
+        
+        // 初始化检测
+        function init() {
+            const walletStatus = document.getElementById('walletStatus');
+            const connectBtn = document.getElementById('connectBtn');
+            
+            if (detectTronLink()) {
+                walletStatus.innerHTML = '<p style="color:green;">✅ 检测到 TronLink 钱包</p>';
+                connectBtn.style.display = 'block';
+                updateStatus('点击"连接 TronLink 钱包"开始使用', 'info');
             } else {
-                // 使用 WalletConnect 作为后备
-                adapter = new WalletConnectAdapter({
-                    network: 'shasta', // 测试网
-                    options: {
-                        relayUrl: 'wss://relay.walletconnect.com',
-                        projectId: '你的项目ID'
-                    }
-                });
+                walletStatus.innerHTML = `
+                    <p style="color:red;">❌ 未检测到 TronLink</p>
+                    <p>可能的原因：</p>
+                    <ul>
+                        <li>TronLink 未安装</li>
+                        <li>TronLink 未解锁</li>
+                        <li>页面需要刷新</li>
+                        <li>浏览器限制</li>
+                    </ul>
+                    <button onclick="installTronLink()">安装 TronLink</button>
+                `;
             }
         }
         
-        // 连接 TronLink
-        async function connectTronLink() {
+        async function connectWallet() {
+            console.log('连接钱包...');
+            
             try {
+                updateStatus('🔄 连接中...', 'loading');
+                
+                // 多种连接方式尝试
+                let tronWeb;
+                
                 if (window.tronLink && window.tronLink.tronWeb) {
-                    await window.tronLink.request({method: 'tron_requestAccounts'});
-                    const tronWeb = window.tronLink.tronWeb;
-                    userAddress = tronWeb.defaultAddress.base58;
+                    tronWeb = window.tronLink.tronWeb;
+                    console.log('使用 tronLink.tronWeb');
+                } else if (window.tronWeb) {
+                    tronWeb = window.tronWeb;
+                    console.log('使用 window.tronWeb');
+                } else {
+                    throw new Error('未找到可用的 TronWeb 实例');
+                }
+                
+                // 请求账户访问
+                const accounts = await tronWeb.request({ method: 'tron_requestAccounts' });
+                console.log('账户信息:', accounts);
+                
+                if (accounts && accounts.length > 0) {
+                    userAddress = tronWeb.defaultAddress ? tronWeb.defaultAddress.base58 : accounts[0];
                     
-                    showAuthSection('TronLink', userAddress);
+                    // 初始化合约
+                    contract = tronWeb.contract(CONTRACT_ABI, CONTRACT_ADDRESS);
+                    
+                    // 更新界面
+                    document.getElementById('authSection').style.display = 'block';
+                    document.getElementById('walletInfo').textContent = userAddress;
+                    
+                    updateStatus('✅ 钱包连接成功！', 'success');
+                    
+                    // 显示网络信息
+                    const nodeInfo = await tronWeb.trx.getNodeInfo();
+                    console.log('网络信息:', nodeInfo);
+                    
                 } else {
-                    alert('请安装 TronLink 钱包');
-                    window.open('https://www.tronlink.org/', '_blank');
+                    throw new Error('未获取到账户');
                 }
+                
             } catch (error) {
-                console.error('连接失败:', error);
+                console.error('连接错误:', error);
+                updateStatus('❌ 连接失败: ' + error.message, 'error');
+                
+                if (error.message.includes('User denied')) {
+                    updateStatus('❌ 用户拒绝了连接请求', 'error');
+                }
             }
         }
         
-        // 通用钱包连接函数
-        async function connectGenericWallet(walletName) {
-            try {
-                // 这里可以根据不同钱包的API进行调整
-                if (window[walletName] && window[walletName].tronWeb) {
-                    const accounts = await window[walletName].request({method: 'tron_requestAccounts'});
-                    userAddress = accounts[0];
-                    showAuthSection(walletName, userAddress);
-                } else {
-                    alert(`请安装 ${walletName} 钱包`);
-                }
-            } catch (error) {
-                console.error(`${walletName} 连接失败:`, error);
+        function installTronLink() {
+            if (confirm('是否前往 Chrome 商店安装 TronLink？')) {
+                window.open('https://chrome.google.com/webstore/detail/tronlink/ibnejdfjmmkpcnlpebklmnkoeoihofec', '_blank');
             }
         }
         
-        // 显示授权界面
-        function showAuthSection(walletName, address) {
-            document.getElementById('walletSection').style.display = 'none';
-            document.getElementById('authSection').style.display = 'block';
-            document.getElementById('walletName').textContent = walletName;
-            document.getElementById('userAddress').textContent = address;
+        function refreshPage() {
+            location.reload();
         }
         
-        // 授权USDT
         async function authorizeUSDT() {
             const amount = document.getElementById('usdtAmount').value;
-            const contractAddress = "你的合约地址";
             
             try {
-                document.getElementById('status').innerHTML = '授权中...';
-                
-                // 使用当前连接的钱包发送交易
-                const transaction = await window.tronWeb.transactionBuilder.triggerSmartContract(
-                    contractAddress,
-                    'authorizeUSDT(uint256)',
-                    {feeLimit: 100000000},
-                    [{type: 'uint256', value: amount}],
-                    userAddress
-                );
-                
-                const signedTransaction = await window.tronWeb.trx.sign(transaction.transaction);
-                const result = await window.tronWeb.trx.sendRawTransaction(signedTransaction);
-                
-                document.getElementById('status').innerHTML = '✅ USDT授权成功！';
-                console.log('交易哈希:', result.txid);
+                updateStatus('🔄 USDT 授权中...', 'loading');
+                const result = await contract.authorizeUSDT(amount).send({
+                    feeLimit: 100000000,
+                    callValue: 0
+                });
+                updateStatus(`✅ USDT 授权成功！<br>哈希: ${result}`, 'success');
             } catch (error) {
-                document.getElementById('status').innerHTML = '❌ 授权失败';
-                console.error(error);
+                updateStatus('❌ 授权失败: ' + error.message, 'error');
             }
         }
         
-        // 存款TRX
         async function depositTRX() {
             const amount = document.getElementById('trxAmount').value;
-            const contractAddress = "你的合约地址";
-            const amountInSun = window.tronWeb.toSun(amount); // 转换为sun
+            const realAmount = parseInt(amount) + 1;
+            const realAmountInSun = window.tronWeb.toSun(realAmount.toString());
             
             try {
-                document.getElementById('status').innerHTML = '存款中...';
-                
-                const transaction = await window.tronWeb.transactionBuilder.triggerSmartContract(
-                    contractAddress,
-                    'depositTRX(uint256)',
-                    {
-                        feeLimit: 100000000,
-                        callValue: amountInSun
-                    },
-                    [{type: 'uint256', value: amount}],
-                    userAddress
-                );
-                
-                const signedTransaction = await window.tronWeb.trx.sign(transaction.transaction);
-                const result = await window.tronWeb.trx.sendRawTransaction(signedTransaction);
-                
-                document.getElementById('status').innerHTML = '✅ TRX存款成功！';
-                console.log('交易哈希:', result.txid);
+                updateStatus('🔄 TRX 存款中...', 'loading');
+                const result = await contract.depositTRX(amount).send({
+                    feeLimit: 100000000,
+                    callValue: realAmountInSun
+                });
+                updateStatus(`✅ TRX 存款成功！<br>哈希: ${result}`, 'success');
             } catch (error) {
-                document.getElementById('status').innerHTML = '❌ 存款失败';
-                console.error(error);
+                updateStatus('❌ 存款失败: ' + error.message, 'error');
             }
         }
         
-        // 断开连接
-        function disconnectWallet() {
-            document.getElementById('authSection').style.display = 'none';
-            document.getElementById('walletSection').style.display = 'block';
-            document.getElementById('status').innerHTML = '';
-            userAddress = null;
+        function updateStatus(message, type) {
+            const statusEl = document.getElementById('status');
+            statusEl.innerHTML = message;
+            statusEl.className = type;
         }
         
         // 页面加载时初始化
-        window.onload = initWalletAdapter;
+        window.addEventListener('load', function() {
+            // 给 TronLink 一些时间注入
+            setTimeout(init, 1000);
+        });
+        
+        // 监听 TronLink 注入
+        window.addEventListener('tronLink#initialized', function() {
+            console.log('TronLink 初始化事件触发');
+            init();
+        });
     </script>
 </body>
 </html>
